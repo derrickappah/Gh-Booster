@@ -52,7 +52,19 @@ router.post('/order', authenticateToken, async (req, res) => {
       // Refund the deducted amount atomically if insertion fails
       try {
         await supabaseAdmin.rpc('credit_wallet', { p_user_id: req.user.id, p_amount: price });
-      } catch (refundErr) {}
+      } catch (refundErr) {
+        console.error('[ChildPanelRoutes] Failed to refund child panel charge:', refundErr.message);
+        try {
+          await supabaseAdmin.from('failed_refunds').insert({
+            order_id: null,
+            user_id: req.user.id,
+            amount: price,
+            error: `Child panel insert failed and refund failed: ${refundErr.message}`
+          });
+        } catch (logErr) {
+          console.error('[ChildPanelRoutes] Failed to log failed refund:', logErr.message);
+        }
+      }
       throw new Error(error.message);
     }
 

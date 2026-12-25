@@ -4,3 +4,4 @@ dist/
 public/
 *.log
 scratch/
+.DS_Store

@@ -129,100 +129,111 @@ class OrderService {
 
   static async syncAllNonFinalizedOrders() {
     const nonFinalizedStatuses = ['processing', 'pending', 'in progress', 'in-progress'];
-
-    const { data: rawOrders, error } = await supabaseAdmin
-      .from('orders')
-      .select('*')
-      .not('provider_order_id', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(500);
-
-    if (error || !rawOrders) {
-      if (error) console.error('[OrderCron] Error fetching active orders for background sync:', error.message);
-      return 0;
-    }
-
-    const ordersToSync = rawOrders.filter(o => {
-      const st = (o.status || '').toLowerCase();
-      return nonFinalizedStatuses.includes(st) && o.provider_order_id;
-    });
-
+    const PAGE_SIZE = 500;
+    const MAX_PAGES = 20;
     let updatedCount = 0;
-    if (ordersToSync.length > 0) {
-      await processInChunks(ordersToSync, 10, async (order) => {
-        try {
-          const providerStatusRes = await SmmgenService.getOrderStatus(order.provider_order_id);
-          if (!providerStatusRes || providerStatusRes.error) return;
 
-          let newStatus = providerStatusRes.status || order.status;
-          const statusLower = (newStatus || '').toLowerCase();
-          if (statusLower === 'completed') newStatus = 'Completed';
-          else if (statusLower === 'processing') newStatus = 'Processing';
-          else if (statusLower === 'pending') newStatus = 'Pending';
-          else if (statusLower === 'in progress' || statusLower === 'in-progress') newStatus = 'In Progress';
-          else if (statusLower === 'canceled' || statusLower === 'cancelled') newStatus = 'Canceled';
-          else if (statusLower === 'partial') newStatus = 'Partial';
-          else if (statusLower === 'refunded') newStatus = 'Refunded';
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const from = page * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
 
-          const newStartCount = providerStatusRes.start_count !== undefined && providerStatusRes.start_count !== null
-            ? parseInt(providerStatusRes.start_count, 10)
-            : order.start_count;
-          const newRemains = providerStatusRes.remains !== undefined && providerStatusRes.remains !== null
-            ? parseInt(providerStatusRes.remains, 10)
-            : order.remains;
+      const { data: rawOrders, error } = await supabaseAdmin
+        .from('orders')
+        .select('*')
+        .not('provider_order_id', 'is', null)
+        .order('created_at', { ascending: false })
+        .range(from, to);
 
-          const hasChanged = newStatus !== order.status || newStartCount !== order.start_count || newRemains !== order.remains;
-          const isRefundableStatus = ['Canceled', 'Refunded', 'Partial'].includes(newStatus);
+      if (error || !rawOrders) {
+        if (error) console.error('[OrderCron] Error fetching active orders for background sync:', error.message);
+        break;
+      }
 
-          if (hasChanged) {
-            await supabaseAdmin
-              .from('orders')
-              .update({
-                status: newStatus,
-                start_count: newStartCount,
-                remains: newRemains,
-                updated_at: new Date().toISOString()
-              })
-              .eq('id', order.id);
-            updatedCount++;
+      if (rawOrders.length === 0) break;
 
-            if (isRefundableStatus) {
-              await OrderService.processOrderRefund({
-                order: { ...order, status: newStatus, start_count: newStartCount, remains: newRemains },
-                newStatus,
-                remains: newRemains,
-                startCount: newStartCount
-              });
-            }
-          }
-        } catch (err) {
-          console.error(`[OrderCron] Error syncing provider order #${order.provider_order_id}:`, err.message);
-        }
+      const ordersToSync = rawOrders.filter(o => {
+        const st = (o.status || '').toLowerCase();
+        return nonFinalizedStatuses.includes(st) && o.provider_order_id;
       });
-    }
 
-    // Safety sweep: Also process any Canceled / Refunded / Partial orders whose refunds have not been fully issued yet
-    const unrefundedOrders = (rawOrders || []).filter(o => {
-      const st = (o.status || '').toLowerCase();
-      const isRefStatus = st === 'canceled' || st === 'cancelled' || st === 'refunded' || st === 'partial';
-      if (!isRefStatus) return false;
-      const charge = parseFloat(o.total_price || o.charge || 0);
-      const refunded = parseFloat(o.refunded_amount || 0);
-      return charge > 0 && refunded < charge;
-    });
+      if (ordersToSync.length > 0) {
+        await processInChunks(ordersToSync, 10, async (order) => {
+          try {
+            const providerStatusRes = await SmmgenService.getOrderStatus(order.provider_order_id);
+            if (!providerStatusRes || providerStatusRes.error) return;
 
-    if (unrefundedOrders.length > 0) {
-      await Promise.all(unrefundedOrders.map(async (order) => {
-        try {
-          await OrderService.processOrderRefund({
-            order,
-            newStatus: order.status,
-            remains: order.remains
-          });
-        } catch (e) {
-          console.error(`[OrderCron] Error sweeping refund for order #${order.id}:`, e.message);
-        }
-      }));
+            let newStatus = providerStatusRes.status || order.status;
+            const statusLower = (newStatus || '').toLowerCase();
+            if (statusLower === 'completed') newStatus = 'Completed';
+            else if (statusLower === 'processing') newStatus = 'Processing';
+            else if (statusLower === 'pending') newStatus = 'Pending';
+            else if (statusLower === 'in progress' || statusLower === 'in-progress') newStatus = 'In Progress';
+            else if (statusLower === 'canceled' || statusLower === 'cancelled') newStatus = 'Canceled';
+            else if (statusLower === 'partial') newStatus = 'Partial';
+            else if (statusLower === 'refunded') newStatus = 'Refunded';
+
+            const newStartCount = providerStatusRes.start_count !== undefined && providerStatusRes.start_count !== null
+              ? parseInt(providerStatusRes.start_count, 10)
+              : order.start_count;
+            const newRemains = providerStatusRes.remains !== undefined && providerStatusRes.remains !== null
+              ? parseInt(providerStatusRes.remains, 10)
+              : order.remains;
+
+            const hasChanged = newStatus !== order.status || newStartCount !== order.start_count || newRemains !== order.remains;
+            const isRefundableStatus = ['Canceled', 'Refunded', 'Partial'].includes(newStatus);
+
+            if (hasChanged) {
+              await supabaseAdmin
+                .from('orders')
+                .update({
+                  status: newStatus,
+                  start_count: newStartCount,
+                  remains: newRemains,
+                  updated_at: new Date().toISOString()
+                })
+                .eq('id', order.id);
+              updatedCount++;
+
+              if (isRefundableStatus) {
+                await OrderService.processOrderRefund({
+                  order: { ...order, status: newStatus, start_count: newStartCount, remains: newRemains },
+                  newStatus,
+                  remains: newRemains,
+                  startCount: newStartCount
+                });
+              }
+            }
+          } catch (err) {
+            console.error(`[OrderCron] Error syncing provider order #${order.provider_order_id}:`, err.message);
+          }
+        });
+      }
+
+      // Safety sweep: Also process any Canceled / Refunded / Partial orders whose refunds have not been fully issued yet
+      const unrefundedOrders = rawOrders.filter(o => {
+        const st = (o.status || '').toLowerCase();
+        const isRefStatus = st === 'canceled' || st === 'cancelled' || st === 'refunded' || st === 'partial';
+        if (!isRefStatus) return false;
+        const charge = parseFloat(o.total_price || o.charge || 0);
+        const refunded = parseFloat(o.refunded_amount || 0);
+        return charge > 0 && refunded < charge;
+      });
+
+      if (unrefundedOrders.length > 0) {
+        await Promise.all(unrefundedOrders.map(async (order) => {
+          try {
+            await OrderService.processOrderRefund({
+              order,
+              newStatus: order.status,
+              remains: order.remains
+            });
+          } catch (e) {
+            console.error(`[OrderCron] Error sweeping refund for order #${order.id}:`, e.message);
+          }
+        }));
+      }
+
+      if (rawOrders.length < PAGE_SIZE) break;
     }
 
     return updatedCount;
@@ -563,7 +574,19 @@ class OrderService {
       // Refund upfront deduction if batch creation failed
       try {
         await supabaseAdmin.rpc('credit_wallet', { p_user_id: userId, p_amount: totalChargeOfValid });
-      } catch (refundErr) {}
+      } catch (refundErr) {
+        console.error('[BulkOrders] Failed to refund upfront batch charge:', refundErr.message);
+        try {
+          await supabaseAdmin.from('failed_refunds').insert({
+            order_id: null,
+            user_id: userId,
+            amount: totalChargeOfValid,
+            error: `Batch creation failed and upfront refund failed: ${refundErr.message}`
+          });
+        } catch (logErr) {
+          console.error('[BulkOrders] Failed to log failed batch refund:', logErr.message);
+        }
+      }
       console.error('Error creating batch:', bErr?.message);
       throw new Error(`Failed to create batch record: ${bErr?.message || 'Unknown error'}`);
     }

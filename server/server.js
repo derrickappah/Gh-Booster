@@ -4,6 +4,7 @@ const OrderService = require('./services/orderService');
 const MoolreService = require('./services/moolreService');
 
 const PORT = env.PORT || 5000;
+let syncTimer = null;
 
 const server = app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
@@ -22,7 +23,7 @@ const server = app.listen(PORT, () => {
   // Start Background Order & Deposit Status Sync Worker (Runs every 60 seconds with overlap protection)
   const SYNC_INTERVAL_MS = 60000;
   let isSyncing = false;
-  setInterval(async () => {
+  syncTimer = setInterval(async () => {
     if (isSyncing) return;
     isSyncing = true;
     try {
@@ -43,6 +44,10 @@ const server = app.listen(PORT, () => {
 // Graceful shutdown
 function shutdown(signal) {
   console.log(`${signal} received. Shutting down gracefully...`);
+  if (syncTimer) {
+    clearInterval(syncTimer);
+    syncTimer = null;
+  }
   server.close(() => {
     console.log('Server closed.');
     process.exit(0);

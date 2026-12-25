@@ -2,18 +2,9 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { supabaseAdmin } = require('../config/supabase');
-const MoolreService = require('../services/moolreService');
 
 router.get('/', authenticateToken, async (req, res) => {
   try {
-    // 0. Auto-repair and expire pending deposit transactions
-    try {
-      await MoolreService.repairPendingCompletedTransactions(req.user.id);
-      await MoolreService.expirePendingDeposits();
-    } catch (e) {
-      console.warn('[Transaction Repair Warning]', e.message);
-    }
-
     // 1. Fetch transactions table entries (Deposits, Refunds, Manual Adjustments)
     const { data: txs, error: txErr } = await supabaseAdmin
       .from('transactions')
@@ -76,7 +67,7 @@ router.get('/', authenticateToken, async (req, res) => {
     res.json({ success: true, transactions: allTxs });
   } catch (err) {
     console.error('Error in /api/transactions route:', err);
-    res.json({ success: true, transactions: [] });
+    res.status(500).json({ success: false, error: 'Failed to fetch transactions.' });
   }
 });
 

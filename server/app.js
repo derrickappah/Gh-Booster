@@ -25,6 +25,7 @@ const transactionRoutes = require('./routes/transactionRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
 const rssRoutes = require('./routes/rssRoutes');
+const cronRoutes = require('./routes/cronRoutes');
 
 const app = express();
 // Trust proxy configuration for Vercel/reverse proxies. Override with TRUST_PROXY env var if needed.
@@ -66,14 +67,19 @@ app.use(cors({
     if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-    return callback(new Error('Not allowed by CORS'));
+    return callback(null, false);
   },
   credentials: true
 }));
 app.use(compression());
 app.use(cookieParser());
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({
+  limit: '200kb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '200kb' }));
 
 // Apply Rate Limiting to /api
@@ -100,6 +106,7 @@ const registerAppRoutes = (prefix) => {
   app.use(`${prefix}/child-panels`, childPanelRoutes);
   app.use(`${prefix}/transactions`, transactionRoutes);
   app.use(`${prefix}/payments`, paymentRoutes);
+  app.use(`${prefix}/cron`, cronRoutes);
   app.use(`${prefix}/settings`, settingsRoutes);
 };
 

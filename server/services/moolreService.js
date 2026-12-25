@@ -426,7 +426,7 @@ class MoolreService {
   /**
    * Handle incoming webhook from Moolre to automatically credit wallets.
    */
-  static async handleWebhook(payload, signatureHeader) {
+  static async handleWebhook(payload, signatureHeader, rawBody = null) {
     const creds = await MoolreService.getCredentials();
 
     const validSecret = creds.webhookSecret || creds.apiKey;
@@ -437,21 +437,28 @@ class MoolreService {
       throw new Error('Moolre gateway credentials are not configured on server');
     }
 
+    const crypto = require('crypto');
     let isVerified = false;
 
-    // 1. Verify via payload body secret if supplied
-    if (bodySecret && bodySecret === validSecret) {
-      isVerified = true;
-      console.log('[Moolre Webhook] Valid secret confirmed from payload body');
+    // 1. Verify via payload body secret if supplied (constant-time comparison)
+    if (bodySecret && typeof bodySecret === 'string') {
+      const bodyBuf = Buffer.from(bodySecret, 'utf8');
+      const secretBuf = Buffer.from(String(validSecret), 'utf8');
+      if (bodyBuf.length === secretBuf.length && crypto.timingSafeEqual(bodyBuf, secretBuf)) {
+        isVerified = true;
+        console.log('[Moolre Webhook] Valid secret confirmed from payload body');
+      }
     }
 
-    // 2. Verify via HMAC signature header if supplied
-    if (signatureHeader && creds.apiKey) {
+    // 2. Verify via HMAC signature header if supplied (prefer rawBody to preserve exact bytes)
+    if (!isVerified && signatureHeader && creds.apiKey) {
       try {
-        const crypto = require('crypto');
+        const hmacInput = rawBody
+          ? rawBody
+          : (typeof payload === 'string' ? payload : JSON.stringify(payload));
         const expectedSig = crypto
           .createHmac('sha256', creds.apiKey)
-          .update(typeof payload === 'string' ? payload : JSON.stringify(payload))
+          .update(hmacInput)
           .digest('hex');
         const sigBuffer = Buffer.from(signatureHeader, 'utf8');
         const expectedBuffer = Buffer.from(expectedSig, 'utf8');

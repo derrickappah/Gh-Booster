@@ -96,7 +96,7 @@ class PaymentController {
                               req.headers['x-signature'] ||
                               req.headers['signature'] ||
                               req.headers['x-moolre-secret'] || '';
-      const result = await MoolreService.handleWebhook(req.body, signatureHeader);
+      const result = await MoolreService.handleWebhook(req.body, signatureHeader, req.rawBody);
       res.json({ received: true, ...result });
     } catch (err) {
       console.error('[Moolre Webhook Error]', err.message);
